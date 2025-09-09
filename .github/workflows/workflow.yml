@@ -44,6 +44,9 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    name:
+       ${{ matrix.ocaml-name != '' && matrix.ocaml-name || matrix.ocaml-compiler}} / ${{ matrix.os-name }} / libev=${{ matrix.libev}}
+
     steps:
       - name: set ppx-related variables
         id: configppx
