@@ -4,6 +4,8 @@
 
 
 open Test
+
+let (=) = Int.equal
 open Lwt.Infix
 
 (* An instance of the tester for the wait/waitpid tests. *)
@@ -139,8 +141,8 @@ let utimes_tests = [
 
       Lwt_unix.utimes temporary_file 1. 2. >>= fun () ->
       let stat = Unix.stat temporary_file in
-      let c1 = stat.Unix.st_atime = 1. in
-      let c2 = stat.Unix.st_mtime = 2. in
+      let c1 = Float.equal stat.Unix.st_atime 1. in
+      let c2 = Float.equal stat.Unix.st_mtime 2. in
 
       Lwt.return (instrument (c1 && c2)
         "utimes: basic: %f %f" stat.Unix.st_atime stat.Unix.st_mtime));
@@ -303,7 +305,7 @@ let readdir_tests =
               t () >>= fun () ->
               Lwt.return_false)
             (function
-              | Unix.Unix_error (Unix.EBADF, tag', _) when tag' = tag ->
+              | Unix.Unix_error (Unix.EBADF, tag', _) when String.equal tag' tag ->
                 Lwt.return_true
               | exn -> Lwt.reraise exn)
         in
@@ -405,7 +407,7 @@ let readv_tests =
       Printf.eprintf "\nreadv: expected to read %s; read %s\n"
         expected_data actual;
 
-    Lwt.return (actual = expected_data && bytes_read = expected_count)
+    Lwt.return (String.equal actual expected_data && bytes_read = expected_count)
   in
 
   [
@@ -573,7 +575,7 @@ let writev_tests =
       if read_data <> expected_data then
         Printf.eprintf "\nreadv: expected to read %s; read %s (length %i)\n"
           expected_data read_data (String.length read_data);
-      Lwt.return (read_data = expected_data)
+      Lwt.return (String.equal read_data expected_data)
   in
 
   [
@@ -925,6 +927,8 @@ let send_recv_msg_tests = [
 
 let bind_tests_address = Unix.(ADDR_INET (inet_addr_loopback, 56100))
 
+let sockaddr_equal (a : Unix.sockaddr) b = Stdlib.(=) a b
+
 let bind_tests =
   let directory_exists dir =
     try Sys.is_directory dir
@@ -945,7 +949,7 @@ let bind_tests =
 
       >>= fun address' ->
 
-      Lwt.return (address' = bind_tests_address));
+      Lwt.return (sockaddr_equal address' bind_tests_address));
 
   test "bind: Unix domain" ~only_if:(fun () -> not Sys.win32 &&
                                                not (directory_exists "/hurd"))
@@ -1001,7 +1005,7 @@ let bind_tests =
          https://github.com/ocaml/ocaml/pull/987 *)
       try
         Lwt.return
-          (chosen_path = String.sub actual_path 0 (String.length chosen_path))
+          (String.equal chosen_path (String.sub actual_path 0 (String.length chosen_path)))
       with Invalid_argument _ -> Lwt.return_false);
 
   test "bind: closed"
@@ -1034,24 +1038,24 @@ let bind_tests =
 
 let dir_tests = [
     test "getcwd"
-    (fun () ->
-      Lwt_unix.getcwd () >>= fun (_:string) ->
-      Lwt.return_true
-    );
+      (fun () ->
+        Lwt_unix.getcwd () >>= fun (_:string) ->
+        Lwt.return_true
+      );
     test "getcwd and chdir"
-    (fun () ->
-      Lwt_unix.getcwd () >>= fun here ->
-      Lwt_unix.chdir here >>= fun () ->
-      Lwt_unix.getcwd () >>= fun there ->
-      Lwt.return (here = there)
-    );
+      (fun () ->
+        Lwt_unix.getcwd () >>= fun here ->
+        Lwt_unix.chdir here >>= fun () ->
+        Lwt_unix.getcwd () >>= fun there ->
+        Lwt.return (String.equal here there)
+      );
     test "getcwd and Unix.getcwd"
-    (fun () ->
-      let unix_here = Unix.getcwd () in
-      Lwt_unix.getcwd () >>= fun here ->
-      Lwt.return (here = unix_here)
-    );
-]
+      (fun () ->
+        let unix_here = Unix.getcwd () in
+        Lwt_unix.getcwd () >>= fun here ->
+        Lwt.return (String.equal here unix_here)
+      );
+  ]
 
 let lwt_preemptive_tests = [
   test "run_in_main" begin fun () ->
@@ -1119,36 +1123,70 @@ let getlogin_works =
     | _ -> true
     | exception Unix.Unix_error _ -> false
 
+let passwd_entry_equal (a : Unix.passwd_entry) b = Stdlib.(=) a b
+
+let string_of_passwd_entry
+  ( { pw_name
+    ; pw_passwd
+    ; pw_uid
+    ; pw_gid
+    ; pw_gecos
+    ; pw_dir
+    ; pw_shell
+  } : Unix.passwd_entry) =
+  Printf.sprintf {|
+  { pw_name : %s;
+    pw_passwd : %s;
+    pw_uid : %d;
+    pw_gid : %d;
+    pw_gecos : %s;
+    pw_dir : %s;
+                  pw_shell : %s } |} pw_name pw_passwd pw_uid
+    pw_gid
+    pw_gecos
+    pw_dir
+pw_shell
+
+
+
+let group_entry_equal (a : Unix.group_entry) b = Stdlib.(=) a b
+
 let lwt_user_tests = [
   test "getlogin and Unix.getlogin" ~only_if:(fun () -> getlogin_works) begin fun () ->
     let unix_user = Unix.getlogin () in
     Lwt_unix.getlogin () >>= fun user ->
-    Lwt.return (user = unix_user)
+    Lwt.return (String.equal user unix_user)
   end;
   test "getpwnam and Unix.getpwnam" ~only_if:(fun () -> getlogin_works) begin fun () ->
     let unix_user = Unix.getlogin () in
     let unix_password = Unix.getpwnam unix_user in
     Lwt_unix.getpwnam unix_user >>= fun password ->
-    Lwt.return (password = unix_password)
+    Lwt.return (passwd_entry_equal password unix_password)
   end;
   test "getpwuid and Unix.getpwuid" ~only_if:(fun () -> getlogin_works) begin fun () ->
     let pwnam = Unix.getpwnam (Unix.getlogin ()) in
     let unix_pwuid = Unix.getpwuid pwnam.pw_uid in
     Lwt_unix.getpwuid pwnam.pw_uid >>= fun pwuid ->
-    Lwt.return (pwuid = unix_pwuid)
+    if not (passwd_entry_equal pwuid unix_pwuid)
+    then begin
+        print_endline (string_of_passwd_entry pwuid);
+        print_endline (string_of_passwd_entry unix_pwuid);
+        ()
+        end;
+    Lwt.return (passwd_entry_equal pwuid unix_pwuid)
   end;
   test "getgrgid and Unix.getgrgid" ~only_if:(fun () -> not Sys.win32) begin fun () ->
     let group_id = Unix.getgid () in
     let unix_group = Unix.getgrgid group_id in
     Lwt_unix.getgrgid group_id >>= fun group ->
-    Lwt.return (group = unix_group)
+    Lwt.return (group_entry_equal group  unix_group)
   end;
   test "getgrnam and Unix.getgrnam" ~only_if:(fun () -> not Sys.win32) begin fun () ->
     let group_id = Unix.getgid () in
     let unix_group = Unix.getgrgid group_id in
     let group_name = unix_group.gr_name in
     Lwt_unix.getgrnam group_name >>= fun group ->
-    Lwt.return (group = unix_group)
+    Lwt.return (group_entry_equal group  unix_group)
   end
 ]
 
@@ -1189,7 +1227,7 @@ let pread_tests ~blocking =
        assert(n = 3);
        let read2 = Bytes.to_string buf in
        Lwt_unix.close fd >>= fun () ->
-       Lwt.return (read1 = "345" && read2 = "567"));
+       Lwt.return (String.equal read1  "345" && String.equal read2 "567"));
 
   test ~sequential:true ("basic pwrite" ^ blocking_string)
     (fun () ->
@@ -1207,7 +1245,7 @@ let pread_tests ~blocking =
        assert(n = (String.length file_contents));
        Lwt_unix.close fd >>= fun () ->
        let read = Bytes.to_string buf in
-       Lwt.return (read = "01234abcd901234efg89"));
+       Lwt.return (String.equal read "01234abcd901234efg89"));
 
   test ~sequential:true ("remove file" ^ blocking_string)
     (fun () ->
@@ -1239,7 +1277,7 @@ let dup_tests ~blocking =
       >>= fun s1_is_blocking ->
       Lwt_unix.blocking s1'
       >>= fun s1'_is_blocking ->
-      assert(s1_is_blocking = s1'_is_blocking);
+      assert(Bool.equal s1_is_blocking s1'_is_blocking);
       Lwt_unix.write_string s1 file_contents 0 len
       >>= fun n ->
       assert(n = len);
@@ -1247,7 +1285,7 @@ let dup_tests ~blocking =
       >>= fun n ->
       assert(n = len);
       let read = Bytes.to_string buf in
-      assert(read = file_contents);
+      assert(String.equal read file_contents);
       Lwt_unix.write_string s1' file_contents 0 len
       >>= fun n ->
       assert(n = len);
@@ -1255,7 +1293,7 @@ let dup_tests ~blocking =
       >>= fun n ->
       assert(n = len);
       let read = Bytes.to_string buf in
-      assert(read = file_contents);
+      assert(String.equal read file_contents);
       Lwt_list.iter_p Lwt_unix.close [s1; s1'; s2] >>= fun () ->
       Lwt.return_true);
 
@@ -1269,7 +1307,7 @@ let dup_tests ~blocking =
       >>= fun fd_is_blocking ->
       Lwt_unix.blocking fd'
       >>= fun fd'_is_blocking ->
-      assert(fd_is_blocking = fd'_is_blocking);
+      assert(Bool.equal fd_is_blocking fd'_is_blocking);
       Lwt_unix.write_string fd file_contents 0 len
       >>= fun n ->
       assert(n = len);
@@ -1278,7 +1316,7 @@ let dup_tests ~blocking =
       Lwt_unix.read fd buf 0 (String.length file_contents) >>= fun n ->
       assert(n = (String.length file_contents));
       let read = Bytes.to_string buf in
-      assert (read = file_contents);
+      assert (String.equal read file_contents);
       Lwt_unix.write_string fd' file_contents 0 len
       >>= fun n ->
       assert(n = len);
@@ -1287,7 +1325,7 @@ let dup_tests ~blocking =
       Lwt_unix.read fd' buf 0 (String.length file_contents) >>= fun n ->
       assert(n = (String.length file_contents));
       let read = Bytes.to_string buf in
-      assert (read = file_contents);
+      assert (String.equal read file_contents);
       Lwt.return_true);
 ]
 
